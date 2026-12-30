@@ -4,6 +4,7 @@ import io.quarkus.panache.common.Sort;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
@@ -19,6 +20,8 @@ import jakarta.ws.rs.core.UriInfo;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import org.hibernate.exception.ConstraintViolationException;
+import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 
 @Path("/libros")
 @Produces(MediaType.APPLICATION_JSON)
@@ -30,10 +33,20 @@ public class LibroResource {
     private final String mensajeErrorIsbn = "Ya existe un libro con ese ISBN";
     private final String mensajeLibroNoEncontrado = "Libro no encontrado";
 
+    @ServerExceptionMapper
+    Response conflictoDeIsbn(ConstraintViolationException error) {
+        if (!"23505".equals(error.getSQLState()) || !"libros_isbn_key".equals(error.getConstraintName())) {
+            throw error;
+        }
+        return Response.status(Response.Status.CONFLICT)
+                .entity(ApiResponse.error(mensajeErrorIsbn, instanceInfo.get()))
+                .build();
+    }
+
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
     @Transactional
-    public Response crear(@Valid LibroRequest request, @Context UriInfo uriInfo) {
+    public Response crear(@NotNull @Valid LibroRequest request, @Context UriInfo uriInfo) {
         String isbnLimpio = request.isbn().trim();
         if (Libro.find("isbn", isbnLimpio).firstResult() != null) {
             return Response.status(Response.Status.CONFLICT)
@@ -48,7 +61,7 @@ public class LibroResource {
         libro.anioPublicacion = request.anioPublicacion();
         libro.genero = request.genero().trim();
         libro.precio = request.precio();
-        libro.persist();
+        libro.persistAndFlush();
 
         URI location = uriInfo.getAbsolutePathBuilder().path(libro.id.toString()).build();
         return Response.created(location)
@@ -78,7 +91,7 @@ public class LibroResource {
     @Path("/{id}")
     @Consumes(MediaType.APPLICATION_JSON)
     @Transactional
-    public Response actualizar(@PathParam("id") Long id, @Valid LibroRequest request) {
+    public Response actualizar(@PathParam("id") Long id, @NotNull @Valid LibroRequest request) {
         Libro libro = Libro.findById(id);
         if (libro == null) {
             return Response.status(Response.Status.NOT_FOUND)
@@ -99,6 +112,7 @@ public class LibroResource {
         libro.anioPublicacion = request.anioPublicacion();
         libro.genero = request.genero().trim();
         libro.precio = request.precio();
+        Libro.flush();
 
         return Response.ok(ApiResponse.ok("Libro actualizado correctamente", instanceInfo.get(), libro)).build();
     }
